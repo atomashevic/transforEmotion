@@ -117,6 +117,54 @@ test_that("cgroup_available_bytes walks a host-style cgroup v1 path", {
   expect_equal(transforEmotion:::cgroup_available_bytes(root, self), 4 * 2^30)
 })
 
+test_that("windows_available_bytes reads PowerShell and does not need wmic", {
+  calls <- character()
+  local_mocked_bindings(system2 = function(command, args, ...) {
+    calls <<- c(calls, command)
+    if (identical(command, "powershell")) "8000000" else stop("'wmic' not found")
+  })
+  expect_equal(windows_available_bytes(), 8000000 * 1024)
+  expect_equal(calls, "powershell")
+  expect_equal(get_cpu_memory("windows"), 8000000 * 1024 / 1e6)
+})
+
+test_that("windows_available_bytes falls back to wmic output with a header", {
+  local_mocked_bindings(system2 = function(command, args, ...) {
+    if (identical(command, "powershell")) stop("'powershell' not found")
+    c("FreePhysicalMemory  \r", "4000000             \r", "\r")
+  })
+  expect_equal(windows_available_bytes(), 4000000 * 1024)
+})
+
+test_that("the CPU memory check is skipped when Windows reports no memory", {
+  # Neither command exists
+  local_mocked_bindings(system2 = function(command, args, ...) stop("not found"))
+  expect_true(is.na(windows_available_bytes()))
+  expect_equal(get_cpu_memory("windows"), Inf)
+
+  # auto_device() then loads on the CPU instead of stopping on a missing value
+  windows_memory <- get_cpu_memory
+  local_mocked_bindings(ensure_te_py_env = function(...) invisible(TRUE),
+                        get_cpu_memory = function() windows_memory("windows"))
+  expect_equal(auto_device("cpu", "qwen2.5-3b", verbose = FALSE), "cpu")
+})
+
+test_that("the CPU memory check is skipped when Windows prints no number", {
+  local_mocked_bindings(system2 = function(command, args, ...) c("", "Access denied"))
+  expect_equal(get_cpu_memory("windows"), Inf)
+})
+
+test_that("windows_available_bytes reads PowerShell on a Windows machine", {
+  skip_on_os(c("linux", "mac", "solaris"))
+  # Only PowerShell runs: a machine that still has wmic must not pass with it
+  local_mocked_bindings(system2 = function(command, args, ...) {
+    if (identical(command, "wmic")) stop("'wmic' not found")
+    base::system2(command, args, ...)
+  })
+  bytes <- windows_available_bytes()
+  expect_true(is.finite(bytes) && bytes > 2^20)
+})
+
 test_that("auto_device refuses a CPU load that the 32-bit weights do not fit", {
   local_mocked_bindings(ensure_te_py_env = function(...) invisible(TRUE),
                         get_cpu_memory = function() 13000)

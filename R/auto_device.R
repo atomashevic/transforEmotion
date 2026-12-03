@@ -123,20 +123,17 @@ get_gpu_memory <- function(torch, device_no)
 
 #' @noRd
 # Get CPU memory
-# Updated 28.01.2024
-get_cpu_memory <- function()
+# Updated 03.12.2026
+get_cpu_memory <- function(OS = tolower(Sys.info()[["sysname"]]))
 {
-
-  # Get operating system
-  OS <- tolower(Sys.info()["sysname"])
 
   # Branch based on OS
   if(OS == "windows"){ # Windows
 
-    # Alternative (outputs memory in kB)
-    bytes <- as.numeric(
-      trimws(system("wmic OS get FreePhysicalMemory", intern = TRUE))[2]
-    ) * 1e+03
+    # Free physical memory (Inf when it cannot be read: the check is then
+    # skipped)
+    bytes <- windows_available_bytes()
+    if(is.na(bytes)) bytes <- Inf
 
   }else if(OS == "linux"){ # Linux
 
@@ -174,6 +171,36 @@ get_cpu_memory <- function()
   # Return value (MB)
   return(bytes / 1e+06)
 
+}
+
+#' @noRd
+# Free physical memory on Windows (bytes), or NA when it cannot be read.
+# PowerShell is asked first. Microsoft removed wmic.exe from Windows 11 in
+# 2026 (it was off by default from 23H2), and system("wmic ...") then stopped
+# rag() on the CPU with "'wmic' not found". wmic is still tried second, for
+# a system where PowerShell cannot run. Both report KiB.
+windows_available_bytes <- function()
+{
+  read_kib <- function(command, args) {
+    out <- try(
+      suppressWarnings(system2(command, args, stdout = TRUE, stderr = FALSE)),
+      silent = TRUE
+    )
+    if (inherits(out, "try-error")) return(NA_real_)
+    # wmic prints a header line and blank lines around the number
+    kib <- suppressWarnings(as.numeric(trimws(out)))
+    kib <- kib[is.finite(kib) & kib > 0]
+    if (length(kib)) kib[1] else NA_real_
+  }
+
+  kib <- read_kib(
+    "powershell",
+    c("-NoProfile", "-NonInteractive", "-Command",
+      shQuote("(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory", type = "cmd"))
+  )
+  if (is.na(kib)) kib <- read_kib("wmic", c("OS", "get", "FreePhysicalMemory"))
+
+  kib * 1024
 }
 
 #' @noRd
