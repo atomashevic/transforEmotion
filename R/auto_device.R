@@ -49,8 +49,9 @@ auto_device <- function(device, transformer, verbose = TRUE)
         # Say why a computer with a GPU loads the model on the CPU
         if(device == "cpu" && isTRUE(verbose)){
           message(
-            "The GPU has ", round(gpu_memory), "MB of free memory and the LLM needs about ",
-            memory_needed, "MB in 32-bit: loading it on the CPU."
+            if(is.na(gpu_memory)) "The free memory of the GPU could not be read" else
+              paste0("The GPU has ", round(gpu_memory), "MB of free memory"),
+            " and the LLM needs about ", memory_needed, "MB in 32-bit: loading it on the CPU."
           )
         }
 

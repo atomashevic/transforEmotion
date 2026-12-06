@@ -10,7 +10,7 @@ fake_torch <- function(n_gpu = 1L) {
 
 test_that("get_gpu_memory reads a byte count above 2^31 - 1", {
   skip_on_cran()
-  # py_run_string() would build the default Python stack; run this only in a prepared environment
+  # py_eval() would build the default Python stack; run this only in a prepared environment
   skip_if(!nzchar(Sys.getenv("TRANSFOREMOTION_PYTHON")), "TRANSFOREMOTION_PYTHON is not set")
   # torch.cuda.mem_get_info() returns (free, total) in bytes as Python ints.
   # reticulate converts a Python int to a 32-bit R integer, so 7500000000
@@ -66,6 +66,18 @@ test_that("auto_device says why a computer with a GPU loads the model on the CPU
     "Using device: cpu"
   )
   expect_silent(auto_device("auto", "tinyllama", verbose = FALSE))
+})
+
+test_that("auto_device says so when the free GPU memory cannot be read", {
+  local_mocked_bindings(ensure_te_py_env = function(...) invisible(TRUE),
+                        get_gpu_memory = function(...) NA_real_,
+                        get_cpu_memory = function() 20000)
+  local_mocked_bindings(import = fake_torch(1L), .package = "reticulate")
+  expect_message(
+    expect_message(auto_device("auto", "tinyllama"),
+                   "The free memory of the GPU could not be read and the LLM needs about 6072MB"),
+    "Using device: cpu"
+  )
 })
 
 test_that("a GPU that is too small does not skip the CPU memory check", {
