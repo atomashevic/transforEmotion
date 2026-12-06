@@ -18,6 +18,13 @@ auto_device <- function(device, transformer, verbose = TRUE)
     "qwen2.5-3b" = 6200
   )
 
+  # HuggingFaceLLM loads the weights in 32-bit floats on the GPU and on the
+  # CPU, twice the 16-bit figures above, and loading takes about 15% more than
+  # the model keeps. Measured on a CPU (transformers 4.46): Qwen2.5-3B peaked
+  # at about 14 GB while loading (13 GB resident afterwards), TinyLLAMA at
+  # 6.4 GB
+  memory_needed <- round(transformer_memory * 2.3)
+
   # First, check for "auto"
   if(device == "auto"){
 
@@ -37,7 +44,16 @@ auto_device <- function(device, transformer, verbose = TRUE)
         gpu_memory <- get_gpu_memory(torch, device_no = 0)
 
         # Switch to CPU if not enough GPU
-        device <- ifelse(gpu_memory > transformer_memory, "cuda:0", "cpu")
+        device <- if(isTRUE(gpu_memory > memory_needed)) "cuda:0" else "cpu"
+
+        # Say why a computer with a GPU loads the model on the CPU
+        if(device == "cpu" && isTRUE(verbose)){
+          message(
+            if(is.na(gpu_memory)) "The free memory of the GPU could not be read" else
+              paste0("The GPU has ", round(gpu_memory), "MB of free memory"),
+            " and the LLM needs about ", memory_needed, "MB in 32-bit: loading it on the CPU."
+          )
+        }
 
       }else{
 
@@ -50,7 +66,7 @@ auto_device <- function(device, transformer, verbose = TRUE)
         }
 
         # Check how many GPUs are needed
-        device <- ifelse(gpu_memory[1] > transformer_memory, "cuda:0", "auto")
+        device <- if(isTRUE(gpu_memory[1] > memory_needed)) "cuda:0" else "auto"
 
       }
 
@@ -61,11 +77,8 @@ auto_device <- function(device, transformer, verbose = TRUE)
   # Second, check for "cpu"
   if(device == "cpu"){
 
-    # On the CPU, HuggingFaceLLM loads the weights in 32-bit floats, twice the
-    # 16-bit figures above, and loading takes about 15% more than the model
-    # keeps. Measured on a CPU (transformers 4.46): Qwen2.5-3B peaked at about
-    # 14 GB while loading (13 GB resident afterwards), TinyLLAMA at 6.4 GB
-    cpu_needed <- round(transformer_memory * 2.3)
+    # Memory to load the 32-bit weights (see above)
+    cpu_needed <- memory_needed
 
     # Memory available now: models already resident (and a previous LLM that
     # rag() has not freed) are counted, and so is a container or systemd
@@ -103,10 +116,21 @@ auto_device <- function(device, transformer, verbose = TRUE)
 get_gpu_memory <- function(torch, device_no)
 {
 
-  # Free and total bytes
-  free_total <- try(torch$cuda$mem_get_info(as.integer(device_no)), silent = TRUE)
-  if (!inherits(free_total, "try-error")) {
-    return(as.numeric(free_total[[1]]) / 1048576)
+  device_no <- as.integer(device_no)
+
+  # Free memory in MB, divided in Python. mem_get_info() returns byte counts
+  # as Python ints, and reticulate converts a Python int to a 32-bit R integer
+  # without a range check: a count above 2^31 - 1 (2 GB) arrived as a wrapped,
+  # often negative number (-1 where a C long has 32 bits, as on Windows), so
+  # a GPU with free memory looked full
+  free_mb <- try(
+    reticulate::py_eval(
+      "lambda torch, device: torch.cuda.mem_get_info(device)[0] / 1048576"
+    )(torch, device_no),
+    silent = TRUE
+  )
+  if(is.numeric(free_mb) && length(free_mb) == 1 && is.finite(free_mb)){
+    return(free_mb)
   }
 
   # Check for total memory
